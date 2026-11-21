@@ -1,5 +1,5 @@
 // Chronicles prototype. Configure Supabase in the constants below.
-const SUPABASE_URL = "https://yduitockhjrvuyjwwvtu.supabase.co/rest/v1/";
+const SUPABASE_URL = "https://yduitockhjrvuyjwwvtu.supabase.co";
 const SUPABASE_ANON_KEY = "sb_publishable_mHqN9WriefiebPaoSLtsMQ_8UzTFIBe";
 const sbReady = SUPABASE_URL.includes("supabase.co") && !SUPABASE_URL.includes("YOUR-") && !SUPABASE_ANON_KEY.includes("YOUR_");
 let db=null, channel=null, universe=null, player=null, playerId=null, presence={}, refreshTimer=null;
