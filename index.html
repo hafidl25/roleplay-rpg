@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Chronicles — Shared Universe RPG</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+</head>
+<body>
+  <div class="shell">
+    <header class="topbar">
+      <div class="brand"><span class="sigil">✦</span><div><b>CHRONICLES</b><small>SHARED UNIVERSE RPG</small></div></div>
+      <div id="connection" class="pill muted">Belum terhubung</div>
+    </header>
+
+    <main>
+      <section id="setup" class="panel setup">
+        <p class="eyebrow">CREATE YOUR UNIVERSE</p>
+        <h1>Setiap pilihan punya<br><em>ceritanya sendiri.</em></h1>
+        <p class="intro">Masuk ke dunia bersama teman. Kalian berbagi universe, tetapi keputusan, karakter, dan jalan cerita tetap milik masing-masing.</p>
+        <div class="grid two">
+          <label>Nama pemain<input id="playerName" maxlength="24" placeholder="Contoh: Han"></label>
+          <label>Nama universe<input id="universeName" maxlength="32" placeholder="Contoh: Eldoria"></label>
+        </div>
+        <label>Tema universe
+          <select id="theme">
+            <option value="Dark medieval fantasy">Dark medieval fantasy</option>
+            <option value="Zombie apocalypse">Zombie apocalypse</option>
+            <option value="Modern survival">Modern survival</option>
+            <option value="Science fiction">Science fiction</option>
+            <option value="Mystery supernatural">Mystery supernatural</option>
+          </select>
+        </label>
+        <div class="grid two">
+          <button id="createBtn" class="primary">Buat universe baru</button>
+          <div class="joinbox"><input id="roomCode" maxlength="8" placeholder="KODE ROOM"><button id="joinBtn">Gabung</button></div>
+        </div>
+        <p class="hint">Prototype ini membutuhkan project Supabase. Panduan setup ada di README.</p>
+      </section>
+
+      <section id="game" class="hidden">
+        <div class="worldhead panel">
+          <div><p class="eyebrow" id="themeLabel">UNIVERSE</p><h2 id="worldTitle">Eldoria</h2><p id="roomLabel" class="hint"></p></div>
+          <div class="worldclock"><small>WAKTU DUNIA</small><strong id="worldClock">08:00</strong><span id="worldState" class="pill">Dijeda</span></div>
+        </div>
+        <div class="gamegrid">
+          <section class="mainstory panel">
+            <div class="storymeta"><span id="location">Lokasi belum diketahui</span><span id="chapter">Bab 1</span></div>
+            <h2 id="sceneTitle">Memuat cerita...</h2>
+            <p id="storyText" class="storytext">Cerita universe akan muncul di sini.</p>
+            <div id="choices" class="choices"></div>
+            <div class="customchoice"><input id="customAction" placeholder="Atau tulis tindakanmu sendiri..."><button id="customBtn">Kirim</button></div>
+            <p id="turnStatus" class="hint"></p>
+          </section>
+          <aside class="side">
+            <section class="panel">
+              <h3>Karakterku</h3>
+              <p id="myName" class="charname">—</p>
+              <div class="stat"><span>❤️ Kesehatan</span><b id="hp">100</b></div>
+              <div class="stat"><span>💰 Uang</span><b id="gold">10</b></div>
+              <div class="stat"><span>📍 Lokasi</span><b id="myLocation">—</b></div>
+              <p class="hint">Cerita pribadi hanya maju saat kamu mengambil tindakan.</p>
+            </section>
+            <section class="panel">
+              <h3>Pemain di universe</h3>
+              <div id="players" class="players"></div>
+            </section>
+            <section class="panel">
+              <h3>Peristiwa dunia</h3>
+              <div id="worldEvents" class="events"><p class="hint">Belum ada peristiwa.</p></div>
+            </section>
+            <button id="leaveBtn" class="ghost">Keluar dari universe</button>
+          </aside>
+        </div>
+      </section>
+      <div id="toast" class="toast hidden"></div>
+    </main>
+    <footer>CHRONICLES · PROTOTYPE 0.1 · Dunia berhenti saat semua pemain offline</footer>
+  </div>
+  <script src="/app.js"></script>
+</body>
+</html>
