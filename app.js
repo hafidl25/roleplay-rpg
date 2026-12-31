@@ -98,6 +98,22 @@ function renderStatus(){
  setText("turnStatus",failure||"Ronde "+(turns.round||1)+" · Giliranmu");
 }
 function setBusy(value){busy=value;lock()}
+// Angka sudah ditentukan server; ketukan hanya membukanya.
+function showDice(number,detail){
+ if(!$("diceStyle")){const st=document.createElement("style");st.id="diceStyle";st.textContent="#dice{position:fixed;inset:0;z-index:50;background:rgba(10,8,20,.92);color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:20px;padding:24px;text-align:center}#die{width:150px;height:150px;padding:0;border:0;font-size:44px;font-weight:800;color:#1a1230;background:linear-gradient(145deg,#ffe29a,#d99a2b);clip-path:polygon(50% 0,93% 25%,93% 75%,50% 100%,7% 75%,7% 25%);cursor:pointer}#die.spin{animation:roll .5s linear infinite}@keyframes roll{to{transform:rotate(360deg)}}@media (prefers-reduced-motion:reduce){#die.spin{animation:none}}";document.head.appendChild(st)}
+ $("dice")?.remove();
+ const box=document.createElement("div");box.id="dice";box.innerHTML='<p>Ketuk dadu untuk melempar</p><button id="die" aria-label="Lempar dadu">D20</button><p id="diceResult" aria-live="polite"></p>';
+ document.body.appendChild(box);
+ const die=$("die");let done=false;
+ die.onclick=()=>{
+  if(done)return box.remove();
+  if(die.classList.contains("spin"))return;
+  die.classList.add("spin");
+  const timer=setInterval(()=>die.textContent=1+Math.floor(Math.random()*20),80);
+  setTimeout(()=>{clearInterval(timer);die.classList.remove("spin");die.textContent=number;done=true;
+   box.querySelector("p").textContent="Ketuk dadu untuk lanjut";$("diceResult").textContent=detail},1500);
+ };
+}
 async function runTurn(input){
  if(!player||!universe||busy)return false;
  failure="";seq++;setBusy(true);renderStatus();
@@ -105,6 +121,8 @@ async function runTurn(input){
  try{apply(await api({playerId,secret,...input}))}catch(e){failed=true;failure="Gagal: "+e.message}
  setBusy(false);renderScene();
  if(failed){refresh();return false}
+ const r=player.story?.scene?.roll;
+ if(input.action&&r?.d20)showDice(r.d20,$("rollResult").textContent);
  await channel.send({type:"broadcast",event:"world_update",payload:{}});
  return true;
 }
@@ -128,7 +146,7 @@ function renderGame(){
 function addChat(m){chat=[...chat,m].slice(-6);const box=$("chatLog");if(!box)return;box.innerHTML="";chat.forEach(x=>row(box,"eventrow",x.name,x.text))}
 async function gameAct(move,item){
  if(busy)return;failure="";seq++;setBusy(true);
- try{const data=await api({op:"game",playerId,secret,move,item});setBusy(false);apply(data);if(data.message)failure=data.message;channel.send({type:"broadcast",event:"world_update",payload:{}})}
+ try{const data=await api({op:"game",playerId,secret,move,item});setBusy(false);apply(data);if(data.message)failure=data.message;const hit=data.message?.match(/🎲 (\d+)/);if(hit)showDice(hit[1],data.message);channel.send({type:"broadcast",event:"world_update",payload:{}})}
  catch(e){setBusy(false);failure="Gagal: "+e.message}
  renderGame();renderScene();
 }
