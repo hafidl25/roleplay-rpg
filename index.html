@@ -36,6 +36,7 @@
           <button id="createBtn" class="primary">Buat universe baru</button>
           <div class="joinbox"><input id="roomCode" maxlength="8" placeholder="KODE ROOM"><button id="joinBtn">Gabung</button></div>
         </div>
+        <button id="resumeBtn" class="ghost hidden"></button>
         <p class="hint">Prototype ini membutuhkan project Supabase. Panduan setup ada di README.</p>
       </section>
 
@@ -50,7 +51,7 @@
             <h2 id="sceneTitle">Memuat cerita...</h2>
             <p id="storyText" class="storytext">Cerita universe akan muncul di sini.</p>
             <div id="choices" class="choices"></div>
-            <div class="customchoice"><input id="customAction" placeholder="Atau tulis tindakanmu sendiri..."><button id="customBtn">Kirim</button></div>
+            <div class="customchoice"><input id="customAction" maxlength="300" placeholder="Atau tulis tindakanmu sendiri..."><button id="customBtn">Kirim</button></div>
             <p id="turnStatus" class="hint"></p>
           </section>
           <aside class="side">

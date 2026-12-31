@@ -26,6 +26,7 @@ Prototype awal untuk Netlify + Supabase + AI story function.
 2. Di Netlify pilih Add new site → Import from Git.
 3. Build command kosong; publish directory `.`.
 4. Tambahkan environment variable `OPENAI_API_KEY` di Site configuration → Environment variables.
+   - Opsional: `OPENAI_MODEL` (default `gpt-6-luna`), `SUPABASE_URL` dan `SUPABASE_KEY` (default sama dengan `app.js`). Jika ganti project Supabase, isi keduanya.
 5. Deploy.
 
 ### 3. Main
@@ -35,13 +36,19 @@ Prototype awal untuk Netlify + Supabase + AI story function.
 - Teman mengisi nama + kode room, lalu klik Gabung.
 - Setiap pemain memilih tindakan sendiri. Cerita tersimpan di karakter masing-masing.
 
+### Cek AI
+Buka `/.netlify/functions/story` di browser: harus tampil `"openaiKey":true` dan nama model. Ini hanya memastikan key terpasang; uji validitasnya dengan memainkan satu giliran.
+
+### Tes otomatis
+`node --test tests/*.test.mjs` (memakai Supabase dan OpenAI tiruan).
+
 ## Batasan prototype yang perlu diketahui
 - Ini fondasi MVP, belum aman untuk publik: SQL memakai policy terbuka untuk uji coba. Jangan masukkan data pribadi atau gunakan untuk room publik sebelum autentikasi, validasi server, dan aturan akses per universe dibuat.
 - Presence realtime menunjukkan pemain aktif selama koneksi berjalan, tetapi penanda `online` di tabel masih sederhana. Jika tab ditutup paksa, status database bisa tertinggal. Presence channel lebih akurat untuk sesi aktif.
 - Jam dunia pada prototype maju 5 menit setiap tindakan, bukan detik demi detik. Ini sengaja supaya dunia tidak maju ketika semua pemain offline.
 - Encounter pemain yang berada di lokasi sama, chat, trading, combat PvP, dan sinkronisasi event global masih tahap berikutnya.
 - Untuk produksi, jangan menaruh service-role key atau OpenAI key di frontend. API key OpenAI hanya di Netlify environment variables.
-- Prototype memakai OpenAI Chat Completions endpoint di Netlify Function. Sesuaikan model sesuai akses akun/API yang tersedia.
+- Function memakai OpenAI Chat Completions dengan structured output. Model diatur lewat `OPENAI_MODEL`.
 
 ## Roadmap
 1. Auth + join via invite code.
