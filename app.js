@@ -2,7 +2,7 @@
 const SUPABASE_URL = "https://yduitockhjrvuyjwwvtu.supabase.co";
 const SUPABASE_ANON_KEY = "sb_publishable_mHqN9WriefiebPaoSLtsMQ_8UzTFIBe";
 const sbReady = SUPABASE_URL.includes("supabase.co") && !SUPABASE_URL.includes("YOUR-") && !SUPABASE_ANON_KEY.includes("YOUR_");
-let db=null, channel=null, universe=null, player=null, playerId=null, secret=null, players=[], journal=[], turns={status:{}}, log=[], inbox=[], failure="", seq=0, busy=false;
+let db=null, channel=null, universe=null, player=null, playerId=null, secret=null, players=[], journal=[], turns={status:{}}, log=[], inbox=[], people=[], failure="", seq=0, busy=false;
 const SESSION_KEY="chronicles.session";
 const $=id=>document.getElementById(id);
 const setText=(id,v)=>$(id).textContent=v??"";
@@ -16,7 +16,7 @@ async function api(body){
  return data;
 }
 function apply(data){
- player=data.player;universe=data.universe;players=data.players;journal=data.journal;turns=data.turns;log=data.log;inbox=data.interactions||[];
+ player=data.player;universe=data.universe;players=data.players;journal=data.journal;turns=data.turns;log=data.log;inbox=data.interactions||[];people=data.people||[];
  renderPlayer();renderClock();renderPlayers();renderJournal();renderLog();renderInbox();renderPresence();
 }
 async function init(){
@@ -75,6 +75,9 @@ function renderPlayer(){const c=player.character||{};setText("myName",player.nam
  const add=(a,b)=>{const el=document.createElement("div");el.className="stat";el.innerHTML="<span></span><b></b>";el.querySelector("span").textContent=a;el.querySelector("b").textContent=b;box.appendChild(el)};
  add("Kelas",c.class||"Belum dipilih");add("Level",(c.level||1)+" · EXP "+(c.xp||0)+"/"+50*((c.level||1)+1)*(c.level||1));
  Object.entries(c.attrs||{}).forEach(([k,v])=>{const m=Math.floor((v-10)/2);add(k.toUpperCase(),v+" ("+(m<0?"":"+")+m+")")});
+ const names={penguasa:"Penguasa",pemberontak:"Pemberontak",pedagang:"Serikat Dagang",rahasia:"Org. Rahasia",bayaran:"Tentara Bayaran"};
+ Object.entries(c.rep||{}).filter(([,v])=>v).forEach(([k,v])=>add("Reputasi "+names[k],(v>0?"+":"")+v));
+ people.slice(0,8).forEach(n=>add(n.nama+" ("+n.pekerjaan+", "+n.lokasi+")",n.sikap>2?"Suka":n.sikap<-2?"Benci":"Netral"));
  $("classPick").classList.toggle("hidden",!!c.class);setText("gold",c.gold??0);setText("myLocation",player.location||"—")}
 function renderRoll(r){
  const el=$("rollResult");el.classList.toggle("hidden",!r);if(!r)return;
