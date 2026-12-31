@@ -2,7 +2,7 @@
 const SUPABASE_URL = "https://yduitockhjrvuyjwwvtu.supabase.co";
 const SUPABASE_ANON_KEY = "sb_publishable_mHqN9WriefiebPaoSLtsMQ_8UzTFIBe";
 const sbReady = SUPABASE_URL.includes("supabase.co") && !SUPABASE_URL.includes("YOUR-") && !SUPABASE_ANON_KEY.includes("YOUR_");
-let db=null, channel=null, universe=null, player=null, playerId=null, secret=null, players=[], journal=[], turns={status:{}}, log=[], inbox=[], people=[], game={}, chat=[], failure="", seq=0, busy=false;
+let db=null, channel=null, universe=null, player=null, playerId=null, secret=null, players=[], journal=[], turns={status:{}}, log=[], inbox=[], people=[], game={}, origins=null, chat=[], failure="", seq=0, busy=false;
 const SESSION_KEY="chronicles.session";
 const $=id=>document.getElementById(id);
 const setText=(id,v)=>$(id).textContent=v??"";
@@ -16,7 +16,7 @@ async function api(body){
  return data;
 }
 function apply(data){
- player=data.player;universe=data.universe;players=data.players;journal=data.journal;turns=data.turns;log=data.log;inbox=data.interactions||[];people=data.people||[];game=data.game||{};
+ player=data.player;universe=data.universe;players=data.players;journal=data.journal;turns=data.turns;log=data.log;inbox=data.interactions||[];people=data.people||[];game=data.game||{};origins=data.origins;
  renderPlayer();renderClock();renderPlayers();renderJournal();renderLog();renderInbox();renderGame();renderPresence();checkDice();
 }
 async function init(){
@@ -79,6 +79,10 @@ function renderPlayer(){const c=player.character||{};setText("myName",player.nam
  const names={penguasa:"Penguasa",pemberontak:"Pemberontak",pedagang:"Serikat Dagang",rahasia:"Org. Rahasia",bayaran:"Tentara Bayaran"};
  Object.entries(c.rep||{}).filter(([,v])=>v).forEach(([k,v])=>add("Reputasi "+names[k],(v>0?"+":"")+v));
  people.slice(0,8).forEach(n=>add(n.nama+" ("+n.pekerjaan+", "+n.lokasi+")",n.sikap>2?"Suka":n.sikap<-2?"Benci":"Netral"));
+ if(c.race)add("Race · Background",c.race+" · "+c.background);
+ if(c.skillList?.length)add("Keahlian",c.skillList.join(", "));
+ if(!c.race&&c.class&&origins){const wrap=document.createElement("div");const pick=list=>{const s=document.createElement("select");list.forEach(v=>s.add(new Option(v,v)));wrap.appendChild(s);return s};
+  const r=pick(origins.races),g=pick(origins.backgrounds),b=document.createElement("button");b.id="originBtn";b.textContent="Pilih race & background (sekali saja)";b.onclick=()=>runTurn({op:"origin",race:r.value,background:g.value});wrap.appendChild(b);box.appendChild(wrap)}
  $("classPick").classList.toggle("hidden",!!c.class);setText("gold",c.gold??0);setText("myLocation",player.location||"—")}
 function renderRoll(r){
  const el=$("rollResult");el.classList.toggle("hidden",!r);if(!r)return;
@@ -111,7 +115,7 @@ function showDice(d){
   setTimeout(()=>{clearInterval(timer);die.classList.remove("spin");face.textContent=d.d20;
    const names={kritis:"Sukses kritis!",berhasil:"Berhasil",sebagian:"Berhasil sebagian",gagal:"Gagal",gagal_kritis:"Gagal kritis!"};
    $("diceHint").textContent=names[d.outcome];
-   $("diceResult").textContent="Dadu "+d.d20+" · Modifier "+(d.modifier<0?"−":"+")+Math.abs(d.modifier)+" · Total "+d.total+" · DC "+d.dc+" ("+d.ability.toUpperCase()+")"+(d.hp?" · HP "+(d.hp>0?"+":"")+d.hp:"")+(d.xp?" · EXP +"+d.xp:"");
+   $("diceResult").textContent="Dadu "+d.d20+" · Modifier "+(d.modifier<0?"−":"+")+Math.abs(d.modifier)+" · Total "+d.total+" · DC "+d.dc+" ("+d.ability.toUpperCase()+(d.skill?" · "+d.skill:"")+(d.save?" · saving throw":"")+")"+(d.dice?.length>1?" · "+d.edge+" ["+d.dice.join(", ")+"]":"")+(d.hp?" · HP "+(d.hp>0?"+":"")+d.hp:"")+(d.xp?" · EXP +"+d.xp:"");
    $("diceNext").classList.remove("hidden")},1800);
  };
  $("diceNext").onclick=async()=>{
