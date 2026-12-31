@@ -52,7 +52,7 @@ export function fight(enemy, c, move, d20 = randomInt(1, 21), foe = randomInt(1,
       if (r.c.stamina < 3) throw new Error("Stamina kurang.");
       r.c.stamina -= 3;
     }
-    const total = d20 + mod(c.attrs?.str) + 2;
+    const total = d20 + mod(c.attrs?.str) + 2 + Math.floor(((c.level || 1) - 1) / 4);
     const hit = d20 === 20 || (d20 !== 1 && total >= e.def);
     const damage = hit ? (6 + (inv.includes("Senjata") ? 3 : 0)) * (move === "kuat" ? 2 : 1) * (d20 === 20 ? 2 : 1) : 0;
     e.hp -= damage;
@@ -62,7 +62,8 @@ export function fight(enemy, c, move, d20 = randomInt(1, 21), foe = randomInt(1,
     r.c.stamina = Math.min(10, r.c.stamina + 3);
     text = "Kamu bertahan.";
   } else if (move === "kabur" || move === "nego") {
-    const total = d20 + mod(c.attrs?.[move === "kabur" ? "dex" : "cha"]);
+    const skilled = c.skillList?.includes(move === "kabur" ? "stealth" : "persuasion");
+    const total = d20 + mod(c.attrs?.[move === "kabur" ? "dex" : "cha"]) + (skilled ? 2 : 0);
     const ok = total >= (move === "kabur" ? 12 : 15);
     text = `🎲 ${total}: ${move === "kabur" ? "kabur" : "negosiasi"} ${ok ? "berhasil" : "gagal"}.`;
     roll = rolled(move === "kabur" ? "dex" : "cha", total - d20, move === "kabur" ? 12 : 15, ok);
