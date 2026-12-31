@@ -643,6 +643,7 @@ async function playTurn(cfg, body, player, universe) {
   const history = story.history || [];
   const nextStory = {
     ...story,
+    dice: roll?.d20 ? { ...roll, seen: false } : null,
     turn: nextTurn,
     lastTurnAt: now,
     chapter: Math.max(story.chapter || 1, Math.floor(nextTurn / 5) + 1),
@@ -662,7 +663,8 @@ async function playTurn(cfg, body, player, universe) {
       // Orang sekitar hanya melihat yang tampak; aksi tersembunyi tidak terlihat siapa pun.
       p_public: hidden ? null : observable || `${player.name} melakukan sesuatu.`,
       p_hidden_from: target?.id ?? null,
-      p_interaction: fact && { target_id: target.id, damage: fact.damage, item: fact.item || null, gold: fact.gold, ...targetScene }, p_title: scene.title, p_summary: clip(scene.text, 600), p_roll: roll,
+      p_interaction: fact && { target_id: target.id, damage: fact.damage, item: fact.item || null, gold: fact.gold, ...targetScene, ...(targetScene && roll?.d20 && {
+        body: `${targetScene.body} [🎲 ${roll.total} vs DC ${roll.dc}: ${LABEL[roll.outcome]}]` }) }, p_title: scene.title, p_summary: clip(scene.text, 600), p_roll: roll,
     });
   }
   if (!saved) throw new HttpError(409, "Cerita sudah berubah. Muat ulang halaman lalu coba lagi.");
@@ -741,7 +743,7 @@ async function playGame(cfg, body, player, universe) {
   try {
     const [p] = await rest(cfg, `players?id=eq.${player.id}&select=*`);
     const base = sheet(p.character);
-    let character = base, text, loot = 0, lose = 0, world = universe;
+    let character = base, text, roll = null, loot = 0, lose = 0, world = universe;
     if (move === "cari" || move === "kerja") {
       if (foeFor(universe, player)) throw new HttpError(409, "Ada musuh di sini!");
       if (move === "cari") {
@@ -765,13 +767,13 @@ async function playGame(cfg, body, player, universe) {
         if (result.e) fights[place] = result.escaped ? { ...result.e, away: [...(result.e.away || []), p.id] } : result.e; else delete fights[place];
         return { ...s, fights };
       });
-      ({ c: character, text, loot, lose } = result);
+      ({ c: character, text, loot, lose, roll = null } = result);
     }
     const story = p.story || {};
     const turn = story.turn;
     const saved = await rpc(cfg, "finish_turn", {
-      p_player: p.id, p_expected: turn ?? null, p_story: { ...story, turn: (turn || 0) + 1 }, p_location: p.location,
-      p_character: character, p_base: base, p_action: move, p_title: "Aksi", p_summary: text, p_roll: null,
+      p_player: p.id, p_expected: turn ?? null, p_story: { ...story, turn: (turn || 0) + 1, dice: roll && { ...roll, seen: false } }, p_location: p.location,
+      p_character: character, p_base: base, p_action: move, p_title: "Aksi", p_summary: text, p_roll: roll,
       p_public: `${p.name}: ${text}`, p_hidden_from: null, p_interaction: null,
     });
     if (!saved) throw new HttpError(409, "Cerita sudah berubah, coba lagi.");
@@ -793,6 +795,14 @@ async function route(cfg, body) {
   if (body.op === "bye") {
     await sync(cfg, universe.id, player.id, true);
     return { player };
+  }
+  if (body.op === "seen") {
+    // Hanya menandai sudah dilihat; angka tidak pernah diubah.
+    const story = player.story || {};
+    if (!story.dice || story.dice.seen) return view(cfg, player, universe);
+    const rows = await rest(cfg, `players?id=eq.${player.id}&story->>turn=eq.${Number(story.turn)}`,
+      { method: "PATCH", body: { story: { ...story, dice: { ...story.dice, seen: true } } } });
+    return view(cfg, rows[0] || player, universe);
   }
   if (body.op === "class") {
     if (player.character?.class) throw new HttpError(409, "Kelas sudah dipilih.");
