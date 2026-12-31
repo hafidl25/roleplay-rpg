@@ -1,6 +1,7 @@
 // Server game Chronicles. Browser TIDAK mengakses tabel; semua baca/tulis lewat sini.
 // Env: SUPABASE_SERVICE_ROLE_KEY atau SUPABASE_SECRET_KEY (wajib, rahasia),
 //      GEMINI_API_KEY (atau OPENAI_API_KEY), GEMINI_MODEL/OPENAI_MODEL/SUPABASE_URL (opsional).
+import { activeEvent, fight, gameView, newEnemy, tickWorld, trade } from "../lib/game.mjs";
 import { createHash, randomBytes, randomInt, randomUUID } from "node:crypto";
 
 const DEFAULT_MODEL = "gpt-6-luna";
@@ -474,6 +475,7 @@ async function view(cfg, player, universe) {
   const { id, code, name, theme, world_minutes } = universe;
   return {
     player,
+    game: gameView(universe, player),
     universe: { id, code, name, theme, world_minutes },
     players,
     turns,
@@ -605,6 +607,8 @@ async function playTurn(cfg, body, player, universe) {
   const { status } = await sync(cfg, universe.id, player.id);
   let target = null, fact = null, observable = "", hidden = false;
   const shared = {
+    event_dunia: activeEvent(universe)?.title || null,
+    jam: Math.floor(universe.world_minutes / 60) % 24,
     npc_dikenal: npcView(universe, player.id).filter((n) => norm(n.lokasi) === norm(player.location)).slice(0, 6),
     lokasi_dikenal: [...new Set(others.map((p) => p.location))],
     aksi_pemain_lain: start ? [] : (await loadLog(cfg, universe.id, player.id)).slice(0, 4)
@@ -672,11 +676,110 @@ async function playTurn(cfg, body, player, universe) {
   if (!start) {
     try {
       minutes = await advanceClock(cfg, universe);
+      await worldTick(cfg, universe.id, minutes);
       // Interaksi antarpemain tidak dicatat sebagai peristiwa AI agar tidak membocorkan atau bertentangan.
       if (roll?.outcome !== "mustahil" && !fact && !hidden) await recordEvent(cfg, universe, player, scene.event, location, minutes);
     } catch (error) { console.error("dunia", error); } // cerita sudah tersimpan
   }
   return view(cfg, updated, { ...universe, world_minutes: minutes, global_state: globalState });
+}
+
+// Ubah global_state dengan compare-and-swap.
+async function updateState(cfg, universeId, change) {
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const [u] = await rest(cfg, `universes?id=eq.${universeId}&select=*`);
+    const state = u.global_state || {};
+    const next = change(state, u);
+    if (!next) return u;
+    const guard = state.v === undefined ? "is.null" : `eq.${Number(state.v)}`;
+    const rows = await rest(cfg, `universes?id=eq.${universeId}&global_state->>v=${guard}`,
+      { method: "PATCH", body: { global_state: { ...next, v: (state.v || 0) + 1 } } });
+    if (rows.length) return rows[0];
+  }
+  throw new HttpError(409, "Dunia sedang sibuk, coba lagi.");
+}
+
+async function worldTick(cfg, universeId, minutes) {
+  let title;
+  await updateState(cfg, universeId, (state) => {
+    const tick = tickWorld(state, minutes);
+    title = tick?.title;
+    return tick?.state;
+  });
+  if (!title) return;
+  const news = `Kabar besar: ${title} melanda dunia.`;
+  await rest(cfg, "world_events", { method: "POST", body: {
+    universe_id: universeId, world_minutes: minutes, location: "Seluruh dunia", kind: "event_dunia",
+    description: news, rumor: news, rumor_at_minutes: minutes, witnesses: [],
+  } });
+}
+
+// Ganti data karakter hanya jika belum berubah sejak dibaca.
+async function saveCharacter(cfg, playerId, change) {
+  const [p] = await rest(cfg, `players?id=eq.${playerId}&select=*`);
+  const character = change(sheet(p.character), p);
+  const rows = await rest(cfg, `players?id=eq.${playerId}&character=eq.${encodeURIComponent(JSON.stringify(p.character))}`,
+    { method: "PATCH", body: { character } });
+  if (!rows.length) throw new HttpError(409, "Data karakter berubah, coba lagi.");
+  return rows[0];
+}
+
+const rule = (fn) => { try { return fn(); } catch (e) { throw e instanceof HttpError ? e : new HttpError(400, e.message); } };
+
+async function playGame(cfg, body, player, universe) {
+  const { move, item } = body;
+  const place = player.location.trim().toLowerCase();
+  if (["beli", "jual", "pakai", "properti", "tagih"].includes(move)) {
+    if (universe.global_state?.fights?.[place] && move !== "pakai") throw new HttpError(409, "Ada musuh di sini!");
+    const updated = await saveCharacter(cfg, player.id, (c) => rule(() => trade(c, universe, player.location, move, item)));
+    return view(cfg, updated, universe);
+  }
+  const claim = await rpc(cfg, "claim_turn", { p_player: player.id });
+  if (claim !== "ok") throw new HttpError(409, claim === "done" ? "Tunggu pemain lain di lokasimu." : "Aksimu masih diproses.");
+  try {
+    const [p] = await rest(cfg, `players?id=eq.${player.id}&select=*`);
+    const base = sheet(p.character);
+    let character = base, text, loot = 0, lose = 0, world = universe;
+    if (move === "cari" || move === "kerja") {
+      if (universe.global_state?.fights?.[place]) throw new HttpError(409, "Ada musuh di sini!");
+      if (move === "cari") {
+        world = await updateState(cfg, universe.id, (s) => ({ ...s, fights: { ...s.fights, [place]: s.fights?.[place] || newEnemy(universe) } }));
+        text = `${world.global_state.fights[place].name} muncul!`;
+      } else {
+        if (universe.world_minutes - (base.workedAt ?? -999) < 60) throw new HttpError(429, "Tunggu 1 jam dunia sebelum bekerja lagi.");
+        loot = randomInt(3, 9);
+        character = { ...base, workedAt: universe.world_minutes };
+        text = `Kamu bekerja dan mendapat ${loot} uang.`;
+      }
+    } else {
+      let result;
+      world = await updateState(cfg, universe.id, (s) => {
+        const enemy = s.fights?.[place];
+        if (!enemy) throw new HttpError(409, "Tidak ada musuh di sini.");
+        result = rule(() => fight(enemy, base, move));
+        const fights = { ...s.fights };
+        if (result.e) fights[place] = result.e; else delete fights[place];
+        return { ...s, fights };
+      });
+      ({ c: character, text, loot, lose } = result);
+    }
+    const story = p.story || {};
+    const turn = story.turn;
+    const saved = await rpc(cfg, "finish_turn", {
+      p_player: p.id, p_expected: turn ?? null, p_story: { ...story, turn: (turn || 0) + 1 }, p_location: p.location,
+      p_character: character, p_base: base, p_action: move, p_title: "Aksi", p_summary: text, p_roll: null,
+      p_public: `${p.name}: ${text}`, p_hidden_from: null, p_interaction: null,
+    });
+    if (!saved) throw new HttpError(409, "Cerita sudah berubah, coba lagi.");
+    if (loot || lose) await saveCharacter(cfg, p.id, (c) => ({ ...c, gold: Math.max(0, (c.gold || 0) + loot - lose) }));
+    const minutes = await advanceClock(cfg, world);
+    await worldTick(cfg, universe.id, minutes).catch((e) => console.error("event", e));
+    const [updated] = await rest(cfg, `players?id=eq.${p.id}&select=*`);
+    const [fresh] = await rest(cfg, `universes?id=eq.${universe.id}&select=*`);
+    return { ...(await view(cfg, updated, fresh)), message: text };
+  } finally {
+    await rpc(cfg, "release_turn", { p_player: player.id }).catch((e) => console.error("release", e));
+  }
 }
 
 async function route(cfg, body) {
@@ -695,6 +798,7 @@ async function route(cfg, body) {
     });
     return view(cfg, updated, universe);
   }
+  if (body.op === "game") return playGame(cfg, body, player, universe);
   return handleTurn(cfg, body, player, universe);
 }
 
