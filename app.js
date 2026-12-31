@@ -2,7 +2,7 @@
 const SUPABASE_URL = "https://yduitockhjrvuyjwwvtu.supabase.co";
 const SUPABASE_ANON_KEY = "sb_publishable_mHqN9WriefiebPaoSLtsMQ_8UzTFIBe";
 const sbReady = SUPABASE_URL.includes("supabase.co") && !SUPABASE_URL.includes("YOUR-") && !SUPABASE_ANON_KEY.includes("YOUR_");
-let db=null, channel=null, universe=null, player=null, playerId=null, secret=null, presence={}, players=[], journal=[], busy=false;
+let db=null, channel=null, universe=null, player=null, playerId=null, secret=null, players=[], journal=[], turns={status:{}}, log=[], failure="", seq=0, busy=false;
 const SESSION_KEY="chronicles.session";
 const $=id=>document.getElementById(id);
 const setText=(id,v)=>$(id).textContent=v??"";
@@ -16,8 +16,8 @@ async function api(body){
  return data;
 }
 function apply(data){
- player=data.player;universe=data.universe;players=data.players;journal=data.journal;
- renderPlayer();renderClock();renderPlayers();renderJournal();
+ player=data.player;universe=data.universe;players=data.players;journal=data.journal;turns=data.turns;log=data.log;
+ renderPlayer();renderClock();renderPlayers();renderJournal();renderLog();renderPresence();
 }
 async function init(){
  if(!sbReady){$("connection").textContent="Belum dikonfigurasi";return}
@@ -35,12 +35,12 @@ async function createOrJoin(body){
 function createUniverse(){
  const name=$("playerName").value.trim(), universeName=$("universeName").value.trim();
  if(!name||!universeName)return toast("Isi nama pemain dan universe.");
- return createOrJoin({op:"create",name,universeName,theme:$("theme").value});
+ return createOrJoin({op:"create",name,universeName,theme:$("theme").value,className:$("className").value});
 }
 function joinUniverse(){
  const name=$("playerName").value.trim(), room=$("roomCode").value.trim().toUpperCase();
  if(!name||!room)return toast("Isi nama pemain dan kode room.");
- return createOrJoin({op:"join",name,room});
+ return createOrJoin({op:"join",name,room,className:$("className").value});
 }
 async function enter(data,key){
  playerId=data.player.id;secret=key;apply(data);
@@ -49,33 +49,58 @@ async function enter(data,key){
  $("setup").classList.add("hidden");$("game").classList.remove("hidden");
  setText("worldTitle",u.name);setText("themeLabel",u.theme.toUpperCase());setText("roomLabel","KODE ROOM: "+u.code);
  renderScene();
- channel=db.channel("universe-"+u.id,{config:{presence:{key:playerId}}});
- channel.on("presence",{event:"sync"},()=>{presence=channel.presenceState();renderPresence();refresh()})
- .on("broadcast",{event:"world_update"},()=>refresh())
- .subscribe(async status=>{if(status==="SUBSCRIBED"){await channel.track({player_id:playerId});$("connection").textContent="Terhubung realtime"}});
+ channel=db.channel("universe-"+u.id);
+ channel.on("broadcast",{event:"world_update"},()=>refresh())
+ .subscribe(status=>{if(status==="SUBSCRIBED")$("connection").textContent="Terhubung realtime"});
+ setInterval(()=>{if(document.visibilityState==="visible")refresh()},10000);
+ document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible")refresh()});
+ window.addEventListener("pagehide",bye);
  const story=p.story||{};
  if(story.turn===undefined&&!(story.history||[]).length)await runTurn({start:true});
 }
 async function refresh(){
  if(busy||!playerId)return;
- try{const data=await api({op:"state",playerId,secret});if(!busy){apply(data);renderScene()}}catch(e){console.warn(e)}
+ const mine=++seq;
+ try{const data=await api({op:"state",playerId,secret});if(mine===seq&&!busy){apply(data);renderScene()}}catch(e){console.warn(e)}
 }
+function bye(){fetch("/.netlify/functions/story",{method:"POST",keepalive:true,headers:{"Content-Type":"application/json"},body:JSON.stringify({op:"bye",playerId,secret})}).catch(()=>{})}
 async function resume(){
  const s=loadSession();if(!s||!db||busy)return;
  setBusy(true);
  try{const data=await api({op:"state",playerId:s.playerId,secret:s.secret});setBusy(false);await enter(data,data.secret||s.secret)}
  catch(e){setBusy(false);toast(e.message)}
 }
-function renderPlayer(){const c=player.character||{};setText("myName",player.name);setText("hp",c.hp??100);setText("gold",c.gold??0);setText("myLocation",player.location||"—")}
-function renderScene(){const s=(player.story||{}).scene||{};setText("location",player.location);setText("chapter","Bab "+((player.story||{}).chapter||1));setText("sceneTitle",s.title);setText("storyText",s.text);const box=$("choices");box.innerHTML="";(s.choices||[]).forEach((choice,i)=>{const b=document.createElement("button");b.className="choice";b.innerHTML=`<b>${String.fromCharCode(65+i)}</b><span></span>`;b.querySelector("span").textContent=choice;b.disabled=busy;b.onclick=()=>act(choice);box.appendChild(b)});setText("turnStatus","Pilihanmu hanya memengaruhi karakter dan ceritamu. Universe tetap sama.")}
-function setBusy(value){busy=value;["customBtn","createBtn","joinBtn","resumeBtn"].forEach(id=>$(id).disabled=value);document.querySelectorAll(".choice").forEach(b=>b.disabled=value)}
+function renderPlayer(){const c=player.character||{};setText("myName",player.name);setText("hp",(c.hp??100)+"/"+(c.maxHp??100));
+ const box=$("sheet");box.innerHTML="";
+ const add=(a,b)=>{const el=document.createElement("div");el.className="stat";el.innerHTML="<span></span><b></b>";el.querySelector("span").textContent=a;el.querySelector("b").textContent=b;box.appendChild(el)};
+ add("Kelas",c.class||"Belum dipilih");add("Level",(c.level||1)+" · EXP "+(c.xp||0)+"/"+50*((c.level||1)+1)*(c.level||1));
+ Object.entries(c.attrs||{}).forEach(([k,v])=>{const m=Math.floor((v-10)/2);add(k.toUpperCase(),v+" ("+(m<0?"":"+")+m+")")});
+ $("classPick").classList.toggle("hidden",!!c.class);setText("gold",c.gold??0);setText("myLocation",player.location||"—")}
+function renderRoll(r){
+ const el=$("rollResult");el.classList.toggle("hidden",!r);if(!r)return;
+ const names={kritis:"Sukses kritis!",berhasil:"Berhasil",sebagian:"Berhasil sebagian",gagal:"Gagal",gagal_kritis:"Gagal kritis!",mustahil:"Mustahil"};
+ if(r.outcome==="mustahil"){el.textContent="⛔ Mustahil: "+(r.reason||"");return}
+ el.textContent="🎲 "+r.d20+(r.modifier<0?" − ":" + ")+Math.abs(r.modifier)+" = "+r.total+" vs DC "+r.dc+" ("+r.ability.toUpperCase()+") → "+names[r.outcome]+(r.hp?" · HP "+(r.hp>0?"+":"")+r.hp:"")+" · EXP +"+r.xp+(r.levelUp?" · NAIK LEVEL!":"");
+}
+function renderScene(){const s=(player.story||{}).scene||{};renderRoll(s.roll);setText("location",player.location);setText("chapter","Bab "+((player.story||{}).chapter||1));setText("sceneTitle",s.title);setText("storyText",s.text);const box=$("choices"),key=JSON.stringify(s.choices||[]);if(box.dataset.key!==key){box.dataset.key=key;box.innerHTML="";(s.choices||[]).forEach((choice,i)=>{const b=document.createElement("button");b.className="choice";b.innerHTML=`<b>${String.fromCharCode(65+i)}</b><span></span>`;b.querySelector("span").textContent=choice;b.onclick=()=>act(choice);box.appendChild(b)})}lock();renderStatus()}
+function lock(){
+ ["createBtn","joinBtn","resumeBtn","classBtn"].forEach(id=>$(id).disabled=busy);
+ const off=busy||!!turns.blocked;$("customBtn").disabled=off;document.querySelectorAll(".choice").forEach(b=>b.disabled=off);
+}
+function renderStatus(){
+ if(busy)return setText("turnStatus","Cerita sedang diproses...");
+ if(turns.blocked){const wait=players.filter(p=>turns.status[p.id]==="menunggu"&&p.location.trim().toLowerCase()===player.location.trim().toLowerCase()).map(p=>p.name);
+  return setText("turnStatus","✅ Selesai. Menunggu "+(wait.join(", ")||"pemain lain")+(turns.secondsLeft!=null?" (maks. "+turns.secondsLeft+" dtk)":""))}
+ setText("turnStatus",failure||"Ronde "+(turns.round||1)+" · Giliranmu");
+}
+function setBusy(value){busy=value;lock()}
 async function runTurn(input){
  if(!player||!universe||busy)return false;
- setBusy(true);$("turnStatus").textContent="Cerita sedang diproses...";
- let failure=null;
- try{apply(await api({playerId,secret,...input}))}catch(e){failure=e.message}
+ failure="";seq++;setBusy(true);renderStatus();
+ let failed=false;
+ try{apply(await api({playerId,secret,...input}))}catch(e){failed=true;failure="Gagal: "+e.message}
  setBusy(false);renderScene();
- if(failure){$("turnStatus").textContent="Gagal: "+failure+" Ceritamu tidak berubah, silakan coba lagi.";return false}
+ if(failed){refresh();return false}
  await channel.send({type:"broadcast",event:"world_update",payload:{}});
  return true;
 }
@@ -83,15 +108,17 @@ async function act(action){return runTurn({action})}
 function stamp(mins){const h=Math.floor(mins/60)%24,m=mins%60;return {day:Math.floor(mins/1440)+1,time:String(h).padStart(2,"0")+":"+String(m).padStart(2,"0")}}
 function renderClock(){const t=stamp(universe?.world_minutes??480);setText("worldClock",t.time);document.querySelector(".worldclock small").textContent="HARI "+t.day}
 function row(box,cls,title,sub){const el=document.createElement("div");el.className=cls;el.innerHTML="<b></b><small></small>";el.querySelector("b").textContent=title;el.querySelector("small").textContent=sub;box.appendChild(el)}
-function renderPlayers(){const box=$("players");box.innerHTML="";players.forEach(p=>row(box,"playerrow",p.name+(p.id===playerId?" (kamu)":""),p.location+" · "+(presence[p.id]?"online":"offline")))}
+function renderPlayers(){const box=$("players");box.innerHTML="";players.forEach(p=>row(box,"playerrow",p.name+(p.id===playerId?" (kamu)":""),p.location+" · "+({selesai:"✅ Selesai",menunggu:"⏳ Menunggu Giliran",tidak_aktif:"💤 Tidak aktif"}[turns.status[p.id]]||"⚫ Offline")))}
+function renderLog(){const box=$("turnLog");box.innerHTML="";log.forEach(l=>{const r=l.roll,dice=r&&r.d20?" · 🎲 "+r.total+" vs DC "+r.dc:"";row(box,"eventrow",l.player_name+": "+l.action,"Ronde "+l.round+" · "+l.location+dice+(r?" · "+r.outcome.replace("_"," "):"")+" — "+l.title)});if(!log.length)box.innerHTML='<p class="hint">Belum ada aksi.</p>'}
 function renderJournal(){
  const box=$("worldEvents");box.innerHTML="";
  const label={kamu:"Perbuatanmu",saksi:"Kamu saksikan",rumor:"Rumor (belum tentu benar)"};
  journal.slice(0,10).forEach(e=>{const t=stamp(e.minutes);row(box,"eventrow",e.text,label[e.source]+" · Hari "+t.day+" "+t.time+" · "+e.location)});
  if(!journal.length)box.innerHTML='<p class="hint">Belum ada kabar.</p>';
 }
-function renderPresence(){setText("worldState",Object.keys(presence).length?"Berjalan":"Dijeda")}
-async function leave(){if(channel){await channel.untrack();await db.removeChannel(channel)}location.reload()}
+function renderPresence(){setText("worldState",Object.values(turns.status).some(v=>v!=="offline")?"Berjalan":"Dijeda")}
+async function leave(){if(channel){bye();await db.removeChannel(channel)}location.reload()}
+$("classBtn").onclick=()=>runTurn({op:"class",className:$("classLate").value});
 $("createBtn").onclick=createUniverse;$("joinBtn").onclick=joinUniverse;$("leaveBtn").onclick=leave;$("resumeBtn").onclick=resume;
 $("customBtn").onclick=async()=>{const v=$("customAction").value.trim();if(v&&!busy&&await act(v))$("customAction").value=""};
 $("customAction").onkeydown=e=>{if(e.key==="Enter")$("customBtn").onclick()};
