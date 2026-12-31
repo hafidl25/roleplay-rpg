@@ -21,7 +21,7 @@ Prototype awal untuk Netlify + Supabase + AI story function.
    - `https://YOUR-PROJECT.supabase.co`
    - `YOUR_SUPABASE_ANON_KEY`
 
-### 2. Deploy ke Netlify
+### 2. Deploy ke Netlify.
 1. Upload folder project ini ke repository GitHub.
 2. Di Netlify pilih Add new site → Import from Git.
 3. Build command kosong; publish directory `.`.
