@@ -17,7 +17,7 @@ async function api(body){
 }
 function apply(data){
  player=data.player;universe=data.universe;players=data.players;journal=data.journal;turns=data.turns;log=data.log;inbox=data.interactions||[];people=data.people||[];game=data.game||{};
- renderPlayer();renderClock();renderPlayers();renderJournal();renderLog();renderInbox();renderGame();renderPresence();
+ renderPlayer();renderClock();renderPlayers();renderJournal();renderLog();renderInbox();renderGame();renderPresence();checkDice();
 }
 async function init(){
  if(!sbReady){$("connection").textContent="Belum dikonfigurasi";return}
@@ -98,22 +98,29 @@ function renderStatus(){
  setText("turnStatus",failure||"Ronde "+(turns.round||1)+" · Giliranmu");
 }
 function setBusy(value){busy=value;lock()}
-// Angka sudah ditentukan server; ketukan hanya membukanya.
-function showDice(number,detail){
- if(!$("diceStyle")){const st=document.createElement("style");st.id="diceStyle";st.textContent="#dice{position:fixed;inset:0;z-index:50;background:rgba(10,8,20,.92);color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:20px;padding:24px;text-align:center}#die{width:150px;height:150px;padding:0;border:0;font-size:44px;font-weight:800;color:#1a1230;background:linear-gradient(145deg,#ffe29a,#d99a2b);clip-path:polygon(50% 0,93% 25%,93% 75%,50% 100%,7% 75%,7% 25%);cursor:pointer}#die.spin{animation:roll .5s linear infinite}@keyframes roll{to{transform:rotate(360deg)}}@media (prefers-reduced-motion:reduce){#die.spin{animation:none}}";document.head.appendChild(st)}
- $("dice")?.remove();
- const box=document.createElement("div");box.id="dice";box.innerHTML='<p>Ketuk dadu untuk melempar</p><button id="die" aria-label="Lempar dadu">D20</button><p id="diceResult" aria-live="polite"></p>';
+// Overlay muncul selama server menyimpan lemparan yang belum dilihat (tahan refresh).
+function showDice(d){
+ if(!$("diceStyle")){const st=document.createElement("style");st.id="diceStyle";st.textContent="#dice{position:fixed;inset:0;z-index:50;background:#0d0a1a;color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:safe center;gap:16px;padding:20px;text-align:center;overflow:auto}#die{width:min(62vw,42vh,230px);aspect-ratio:1;flex:none;padding:0;border:0;background:none;cursor:pointer}#die svg{width:100%;height:100%;display:block}#die text{font:800 26px system-ui,sans-serif;fill:#1a1230}#die.spin{animation:tumble 1.8s cubic-bezier(.2,.7,.2,1)}@keyframes tumble{0%{transform:translate(-30vw,-12vh) rotate(0) scale(.7)}30%{transform:translate(18vw,6vh) rotate(520deg) scale(1.1)}55%{transform:translate(-9vw,-5vh) rotate(800deg)}78%{transform:translate(4vw,2vh) rotate(1020deg)}100%{transform:none}}@media (prefers-reduced-motion:reduce){#die.spin{animation:none}}";document.head.appendChild(st)}
+ const box=document.createElement("div");box.id="dice";box.setAttribute("role","dialog");
+ box.innerHTML='<p id="diceHint">Ketuk dadu untuk melempar</p><button id="die" aria-label="Lempar dadu"><svg viewBox="0 0 100 100"><polygon points="50,2 92,26 92,74 50,98 8,74 8,26" fill="#e8b64a" stroke="#fff2c2" stroke-width="2"/><path d="M50 2L22 68H78ZM8 26L22 68L8 74M92 26L78 68L92 74M22 68L50 98L78 68M8 26L50 2L92 26" fill="none" stroke="#9a6a12" stroke-width="1.5"/><text x="50" y="55" text-anchor="middle">D20</text></svg></button><p id="diceResult" aria-live="polite"></p><button id="diceNext" class="choice hidden">Lanjutkan</button>';
  document.body.appendChild(box);
- const die=$("die");let done=false;
+ const die=$("die"),face=die.querySelector("text");
  die.onclick=()=>{
-  if(done)return box.remove();
-  if(die.classList.contains("spin"))return;
-  die.classList.add("spin");
-  const timer=setInterval(()=>die.textContent=1+Math.floor(Math.random()*20),80);
-  setTimeout(()=>{clearInterval(timer);die.classList.remove("spin");die.textContent=number;done=true;
-   box.querySelector("p").textContent="Ketuk dadu untuk lanjut";$("diceResult").textContent=detail},1500);
+  die.onclick=null;die.classList.add("spin");let i=0;
+  const timer=setInterval(()=>face.textContent=(i+=7)%20+1,90);
+  setTimeout(()=>{clearInterval(timer);die.classList.remove("spin");face.textContent=d.d20;
+   const names={kritis:"Sukses kritis!",berhasil:"Berhasil",sebagian:"Berhasil sebagian",gagal:"Gagal",gagal_kritis:"Gagal kritis!"};
+   $("diceHint").textContent=names[d.outcome];
+   $("diceResult").textContent="Dadu "+d.d20+" · Modifier "+(d.modifier<0?"−":"+")+Math.abs(d.modifier)+" · Total "+d.total+" · DC "+d.dc+" ("+d.ability.toUpperCase()+")"+(d.hp?" · HP "+(d.hp>0?"+":"")+d.hp:"")+(d.xp?" · EXP +"+d.xp:"");
+   $("diceNext").classList.remove("hidden")},1800);
+ };
+ $("diceNext").onclick=async()=>{
+  $("diceNext").disabled=true;
+  try{const data=await api({op:"seen",playerId,secret});box.remove();apply(data);renderScene()}
+  catch(e){$("diceNext").disabled=false;$("diceHint").textContent="Gagal menyimpan, coba ketuk Lanjutkan lagi."}
  };
 }
+function checkDice(){const d=player.story?.dice;if(d&&!d.seen&&!$("dice"))showDice(d)}
 async function runTurn(input){
  if(!player||!universe||busy)return false;
  failure="";seq++;setBusy(true);renderStatus();
@@ -121,8 +128,7 @@ async function runTurn(input){
  try{apply(await api({playerId,secret,...input}))}catch(e){failed=true;failure="Gagal: "+e.message}
  setBusy(false);renderScene();
  if(failed){refresh();return false}
- const r=player.story?.scene?.roll;
- if(input.action&&r?.d20)showDice(r.d20,$("rollResult").textContent);
+
  await channel.send({type:"broadcast",event:"world_update",payload:{}});
  return true;
 }
@@ -146,7 +152,7 @@ function renderGame(){
 function addChat(m){chat=[...chat,m].slice(-6);const box=$("chatLog");if(!box)return;box.innerHTML="";chat.forEach(x=>row(box,"eventrow",x.name,x.text))}
 async function gameAct(move,item){
  if(busy)return;failure="";seq++;setBusy(true);
- try{const data=await api({op:"game",playerId,secret,move,item});setBusy(false);apply(data);if(data.message)failure=data.message;const hit=data.message?.match(/🎲 (\d+)/);if(hit)showDice(hit[1],data.message);channel.send({type:"broadcast",event:"world_update",payload:{}})}
+ try{const data=await api({op:"game",playerId,secret,move,item});setBusy(false);apply(data);if(data.message)failure=data.message;channel.send({type:"broadcast",event:"world_update",payload:{}})}
  catch(e){setBusy(false);failure="Gagal: "+e.message}
  renderGame();renderScene();
 }
