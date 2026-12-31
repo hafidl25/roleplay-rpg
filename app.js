@@ -146,11 +146,12 @@ function renderGame(){
  if(!box){box=document.createElement("div");box.id="gameBox";box.innerHTML='<p></p><div class="choices"></div><div id="chatLog" class="events"></div><input id="chatInput" maxlength="200" placeholder="Chat semua pemain (Enter)">';$("choices").after(box);
   $("chatInput").onkeydown=e=>{const t=e.target.value.trim();if(e.key!=="Enter"||!t||!channel)return;const m={name:player.name,text:t};channel.send({type:"broadcast",event:"chat",payload:m});addChat(m);e.target.value=""}}
  const c=player.character||{},n=i=>game.names?.[i]||i,e=game.enemy,list=box.querySelector(".choices");
- box.querySelector("p").textContent=(game.event?"🌍 "+game.event+" · ":"")+"Stamina "+(c.stamina??10)+(e?" · ⚔️ "+e.name+" HP "+e.hp+"/"+e.max:"")+((c.property||[]).length?" · 🏠 "+c.property.map(p=>p.type+" di "+p.location).join(", "):"");
+ box.querySelector("p").textContent=(game.weather?"⛅ "+game.weather+" · ":"")+((c.conditions||[]).length?"⚠️ "+c.conditions.join(", ")+" · ":"")+(c.quest?"📜 Quest "+c.quest.done+"/"+c.quest.need+" · ":"")+["alignment","subclass","feat","class2"].map(k=>c[k]?c[k]+" · ":"").join("")+(game.event?"🌍 "+game.event+" · ":"")+"Stamina "+(c.stamina??10)+(e?" · ⚔️ "+e.name+" HP "+e.hp+"/"+e.max:"")+((c.property||[]).length?" · 🏠 "+c.property.map(p=>p.type+" di "+p.location).join(", "):"");
  list.innerHTML="";
  const add=(label,move,item)=>{const b=document.createElement("button");b.className="choice";b.textContent=label;b.disabled=busy;b.onclick=()=>gameAct(move,item);list.appendChild(b)};
  if(e)[["Serang","serang"],["Serangan kuat (3 stamina)","kuat"],["Bertahan","tahan"],["Kabur","kabur"],["Negosiasi","nego"],["Menyerah","menyerah"]].forEach(([l,m])=>add(l,m));
  else{add("Cari musuh","cari");add("Bekerja","kerja");Object.entries(game.shop||{}).forEach(([i,h])=>add("Beli "+n(i)+" ("+h+")","beli",i));add("Beli Rumah (100)","properti","Rumah");add("Beli Usaha (150)","properti","Usaha");if((c.property||[]).some(p=>p.type==="Usaha"))add("Tagih pemasukan","tagih")}
+ (game.menu||[]).forEach(([l,m,i])=>add(l,m,i));
  [...new Set(c.inventory||[])].forEach(i=>{if(i==="Roti"||i==="Obat")add("Pakai "+n(i),"pakai",i);if(!e&&game.shop?.[i])add("Jual "+n(i),"jual",i)});
 }
 function addChat(m){chat=[...chat,m].slice(-6);const box=$("chatLog");if(!box)return;box.innerHTML="";chat.forEach(x=>row(box,"eventrow",x.name,x.text))}
