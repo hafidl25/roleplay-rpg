@@ -149,17 +149,27 @@ Aturan:
 - "location": pakai persis lokasi karakter, kecuali "pindah_lokasi" true. Jika pindah ke tempat di "lokasi_dikenal", tulis namanya persis.
 - "aksi_pemain_lain" dan "kejadian_yang_kamu_alami" sudah terjadi; jangan mengubah hasilnya.
 - Jika ada "interaksi" dengan pemain lain: ceritakan persis faktanya dari sudut pandang karakter ini. Jangan menentukan reaksi, ucapan, atau perasaan pemain lain. target_sadar_sebelumnya false = ia belum menyadari sebelum saat itu.
+- "npc_dikenal": pakai nama, sifat, dan sikap (-10 benci, 10 suka) yang sama. NPC hanya ingat yang tercantum di "ingatan" dan tidak tahu kejadian lain tentang karakter.
+- "npc": NPC bernama (bukan pemain) yang benar-benar berinteraksi di adegan ini, apa yang ia ingat, dan perubahan sikapnya (-2..2). Tanpa NPC: name "".
+- "faction"/"rep_change" (-1..1): hanya jika tindakan diketahui dan menyangkut kepentingan faksi itu.
 - "text": 2-4 paragraf. "choices": tepat 4 pilihan yang spesifik pada situasi saat ini dan tidak mengulang pilihan sebelumnya.`;
 
+const FACTIONS = { penguasa: "Penguasa", pemberontak: "Pemberontak", pedagang: "Serikat Dagang", rahasia: "Organisasi Rahasia", bayaran: "Tentara Bayaran" };
 const SCHEMA = {
   type: "object",
   additionalProperties: false,
-  required: ["title", "location", "text", "choices", "event"],
+  required: ["title", "location", "text", "choices", "event", "npc", "faction", "rep_change"],
   properties: {
     title: { type: "string" },
     location: { type: "string" },
     text: { type: "string" },
     choices: { type: "array", items: { type: "string" } },
+    npc: {
+      type: "object", additionalProperties: false, required: ["name", "job", "trait", "memory", "attitude_change"],
+      properties: { name: { type: "string" }, job: { type: "string" }, trait: { type: "string" }, memory: { type: "string" }, attitude_change: { type: "integer" } },
+    },
+    faction: { type: "string", enum: ["tidak_ada", ...Object.keys(FACTIONS)] },
+    rep_change: { type: "integer" },
     event: {
       type: "object",
       additionalProperties: false,
@@ -252,6 +262,52 @@ async function targetView(cfg, universe, fact, observable) {
   const out = await askAI(cfg, TARGET_SYSTEM, JSON.stringify(data), "target", TARGET_SCHEMA);
   if (!clip(out.text, 10)) throw new HttpError(502, "Narasi untuk pemain lain gagal dibuat. Coba lagi.");
   return { title: clip(out.title, 100) || "Sesuatu terjadi", body: clip(out.text, 1500), from_name: fact.known ? fact.pelaku : null };
+}
+
+// ===== NPC, ingatan, reputasi, faksi =====
+const RIVAL = { penguasa: "pemberontak", pemberontak: "penguasa" };
+const step = (n, max) => Math.max(-max, Math.min(max, Math.trunc(Number(n)) || 0));
+
+export function reputation(rep = {}, faction, change) {
+  const delta = step(change, 1);
+  if (!FACTIONS[faction] || !delta) return rep;
+  const next = { ...rep, [faction]: step((rep[faction] || 0) + delta, 20) };
+  if (RIVAL[faction]) next[RIVAL[faction]] = step((rep[RIVAL[faction]] || 0) - delta, 20);
+  return next;
+}
+
+export function remember(npcs = {}, seen, playerId, location) {
+  const name = clip(seen?.name, 40);
+  if (!name) return npcs;
+  const key = norm(name);
+  if (!npcs[key] && Object.keys(npcs).length >= 60) return npcs;
+  const npc = npcs[key] || { name, job: clip(seen.job, 40), trait: clip(seen.trait, 60), location, memory: {} };
+  if (norm(npc.location) !== norm(location)) return npcs; // NPC tidak ada di sini
+  const old = npc.memory[playerId] || { attitude: 0, notes: [] };
+  const note = clip(seen.memory, 160);
+  return { ...npcs, [key]: { ...npc, memory: { ...npc.memory, [playerId]: {
+    attitude: step(old.attitude + step(seen.attitude_change, 2), 10),
+    notes: note ? [...old.notes, note].slice(-6) : old.notes,
+  } } } };
+}
+
+// Hanya ingatan tentang pemain ini.
+const npcView = (universe, playerId) => Object.values(universe.global_state?.npcs || {}).map((n) => ({
+  nama: n.name, pekerjaan: n.job, sifat: n.trait, lokasi: n.location,
+  sikap: n.memory[playerId]?.attitude ?? 0, ingatan: n.memory[playerId]?.notes ?? [],
+}));
+
+// Compare-and-swap agar dua pemain tidak saling menimpa ingatan NPC.
+async function saveNpc(cfg, universeId, seen, playerId, location) {
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const [u] = await rest(cfg, `universes?id=eq.${universeId}&select=global_state`);
+    const state = u.global_state || {};
+    const guard = state.v === undefined ? "is.null" : `eq.${Number(state.v)}`;
+    const global_state = { ...state, v: (state.v || 0) + 1, npcs: remember(state.npcs, seen, playerId, location) };
+    const rows = await rest(cfg, `universes?id=eq.${universeId}&global_state->>v=${guard}`, { method: "PATCH", body: { global_state } });
+    if (rows.length) return global_state;
+  }
+  return null;
 }
 
 const ai = () => process.env.GEMINI_API_KEY
@@ -358,6 +414,9 @@ async function generate(cfg, prompt) {
     text: clip(scene.text, 4000),
     choices,
     event: scene.event,
+    npc: scene.npc,
+    faction: scene.faction,
+    rep_change: scene.rep_change,
   };
 }
 
@@ -420,6 +479,7 @@ async function view(cfg, player, universe) {
     turns,
     log,
     interactions,
+    people: npcView(universe, player.id).filter((n) => n.ingatan.length || n.sikap),
     journal: knowledge(events, player.id, world_minutes),
     worldMinutes: world_minutes,
   };
@@ -545,6 +605,7 @@ async function playTurn(cfg, body, player, universe) {
   const { status } = await sync(cfg, universe.id, player.id);
   let target = null, fact = null, observable = "", hidden = false;
   const shared = {
+    npc_dikenal: npcView(universe, player.id).filter((n) => norm(n.lokasi) === norm(player.location)).slice(0, 6),
     lokasi_dikenal: [...new Set(others.map((p) => p.location))],
     aksi_pemain_lain: start ? [] : (await loadLog(cfg, universe.id, player.id)).slice(0, 4)
       .map((l) => ({ nama: l.player_name, aksi: l.action, ringkasan: clip(l.summary, 300) })),
@@ -568,6 +629,8 @@ async function playTurn(cfg, body, player, universe) {
     generate(cfg, buildPrompt(universe, { ...player, character }, action, journal, roll, { ...shared, pindah_lokasi: moving, interaksi })),
     fact?.targetKnows ? targetView(cfg, universe, fact, observable) : null,
   ]);
+  const noticed = !start && !hidden && roll?.outcome !== "mustahil";
+  if (noticed) character = { ...character, rep: reputation(character.rep, scene.faction, scene.rep_change) };
   const location = (moving && scene.location) || player.location;
   const nextTurn = (turn ?? story.history?.length ?? 0) + (start ? 0 : 1);
   const now = new Date().toISOString();
@@ -599,6 +662,12 @@ async function playTurn(cfg, body, player, universe) {
   if (!saved) throw new HttpError(409, "Cerita sudah berubah. Muat ulang halaman lalu coba lagi.");
   const [updated] = await rest(cfg, `players?id=eq.${player.id}&select=*`);
 
+  let globalState = universe.global_state;
+  // NPC tidak mengingat hal yang tidak mereka sadari. Lokasi = tempat aksi terjadi, kecuali pindah.
+  if (noticed) {
+    try { globalState = (await saveNpc(cfg, universe.id, others.some((p) => norm(p.name) === norm(scene.npc?.name)) ? null : scene.npc, player.id, location)) || globalState; }
+    catch (error) { console.error("npc", error); }
+  }
   let minutes = universe.world_minutes;
   if (!start) {
     try {
@@ -607,7 +676,7 @@ async function playTurn(cfg, body, player, universe) {
       if (roll?.outcome !== "mustahil" && !fact && !hidden) await recordEvent(cfg, universe, player, scene.event, location, minutes);
     } catch (error) { console.error("dunia", error); } // cerita sudah tersimpan
   }
-  return view(cfg, updated, { ...universe, world_minutes: minutes });
+  return view(cfg, updated, { ...universe, world_minutes: minutes, global_state: globalState });
 }
 
 async function route(cfg, body) {
