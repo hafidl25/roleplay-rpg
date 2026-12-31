@@ -57,3 +57,4 @@ Buka `/.netlify/functions/story` di browser: harus tampil `"openaiKey":true` dan
 4. World events yang berdampak ke semua karakter.
 5. Clock aggregation yang benar: dunia aktif selama minimal satu pemain hadir, freeze ketika presence kosong.
 6. Moderasi, batas biaya AI, retry, dan validasi output AI.
+7. 
