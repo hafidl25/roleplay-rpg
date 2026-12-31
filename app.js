@@ -2,7 +2,7 @@
 const SUPABASE_URL = "https://yduitockhjrvuyjwwvtu.supabase.co";
 const SUPABASE_ANON_KEY = "sb_publishable_mHqN9WriefiebPaoSLtsMQ_8UzTFIBe";
 const sbReady = SUPABASE_URL.includes("supabase.co") && !SUPABASE_URL.includes("YOUR-") && !SUPABASE_ANON_KEY.includes("YOUR_");
-let db=null, channel=null, universe=null, player=null, playerId=null, secret=null, players=[], journal=[], turns={status:{}}, log=[], inbox=[], people=[], failure="", seq=0, busy=false;
+let db=null, channel=null, universe=null, player=null, playerId=null, secret=null, players=[], journal=[], turns={status:{}}, log=[], inbox=[], people=[], game={}, chat=[], failure="", seq=0, busy=false;
 const SESSION_KEY="chronicles.session";
 const $=id=>document.getElementById(id);
 const setText=(id,v)=>$(id).textContent=v??"";
@@ -16,8 +16,8 @@ async function api(body){
  return data;
 }
 function apply(data){
- player=data.player;universe=data.universe;players=data.players;journal=data.journal;turns=data.turns;log=data.log;inbox=data.interactions||[];people=data.people||[];
- renderPlayer();renderClock();renderPlayers();renderJournal();renderLog();renderInbox();renderPresence();
+ player=data.player;universe=data.universe;players=data.players;journal=data.journal;turns=data.turns;log=data.log;inbox=data.interactions||[];people=data.people||[];game=data.game||{};
+ renderPlayer();renderClock();renderPlayers();renderJournal();renderLog();renderInbox();renderGame();renderPresence();
 }
 async function init(){
  if(!sbReady){$("connection").textContent="Belum dikonfigurasi";return}
@@ -50,7 +50,7 @@ async function enter(data,key){
  setText("worldTitle",u.name);setText("themeLabel",u.theme.toUpperCase());setText("roomLabel","KODE ROOM: "+u.code);
  renderScene();
  channel=db.channel("universe-"+u.id);
- channel.on("broadcast",{event:"world_update"},()=>refresh())
+ channel.on("broadcast",{event:"chat"},({payload})=>addChat(payload)).on("broadcast",{event:"world_update"},()=>refresh())
  .subscribe(status=>{if(status==="SUBSCRIBED")$("connection").textContent="Terhubung realtime"});
  setInterval(()=>{if(document.visibilityState==="visible")refresh()},10000);
  document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible")refresh()});
@@ -112,6 +112,25 @@ function stamp(mins){const h=Math.floor(mins/60)%24,m=mins%60;return {day:Math.f
 function renderClock(){const t=stamp(universe?.world_minutes??480);setText("worldClock",t.time);document.querySelector(".worldclock small").textContent="HARI "+t.day}
 function row(box,cls,title,sub){const el=document.createElement("div");el.className=cls;el.innerHTML="<b></b><small></small>";el.querySelector("b").textContent=title;el.querySelector("small").textContent=sub;box.appendChild(el)}
 function renderPlayers(){const box=$("players");box.innerHTML="";players.forEach(p=>row(box,"playerrow",p.name+(p.id===playerId?" (kamu)":""),p.location+" · "+({selesai:"✅ Selesai",menunggu:"⏳ Menunggu Giliran",tidak_aktif:"💤 Tidak aktif"}[turns.status[p.id]]||"⚫ Offline")))}
+function renderGame(){
+ let box=$("gameBox");
+ if(!box){box=document.createElement("div");box.id="gameBox";box.innerHTML='<p></p><div class="choices"></div><div id="chatLog" class="events"></div><input id="chatInput" maxlength="200" placeholder="Chat semua pemain (Enter)">';$("choices").after(box);
+  $("chatInput").onkeydown=e=>{const t=e.target.value.trim();if(e.key!=="Enter"||!t||!channel)return;const m={name:player.name,text:t};channel.send({type:"broadcast",event:"chat",payload:m});addChat(m);e.target.value=""}}
+ const c=player.character||{},e=game.enemy,list=box.querySelector(".choices");
+ box.querySelector("p").textContent=(game.event?"🌍 "+game.event+" · ":"")+"Stamina "+(c.stamina??10)+(e?" · ⚔️ "+e.name+" HP "+e.hp+"/"+e.max:"")+((c.property||[]).length?" · 🏠 "+c.property.map(p=>p.type+" di "+p.location).join(", "):"");
+ list.innerHTML="";
+ const add=(label,move,item)=>{const b=document.createElement("button");b.className="choice";b.textContent=label;b.disabled=busy;b.onclick=()=>gameAct(move,item);list.appendChild(b)};
+ if(e)[["Serang","serang"],["Serangan kuat (3 stamina)","kuat"],["Bertahan","tahan"],["Kabur","kabur"],["Negosiasi","nego"],["Menyerah","menyerah"]].forEach(([l,m])=>add(l,m));
+ else{add("Cari musuh","cari");add("Bekerja","kerja");Object.entries(game.shop||{}).forEach(([i,h])=>add("Beli "+i+" ("+h+")","beli",i));add("Beli Rumah (100)","properti","Rumah");add("Beli Usaha (150)","properti","Usaha");if((c.property||[]).some(p=>p.type==="Usaha"))add("Tagih pemasukan","tagih")}
+ [...new Set(c.inventory||[])].forEach(i=>{if(i==="Roti"||i==="Obat")add("Pakai "+i,"pakai",i);if(!e&&game.shop?.[i])add("Jual "+i,"jual",i)});
+}
+function addChat(m){chat=[...chat,m].slice(-6);const box=$("chatLog");if(!box)return;box.innerHTML="";chat.forEach(x=>row(box,"eventrow",x.name,x.text))}
+async function gameAct(move,item){
+ if(busy)return;failure="";seq++;setBusy(true);
+ try{const data=await api({op:"game",playerId,secret,move,item});setBusy(false);apply(data);if(data.message)failure=data.message;channel.send({type:"broadcast",event:"world_update",payload:{}})}
+ catch(e){setBusy(false);failure="Gagal: "+e.message}
+ renderGame();renderScene();
+}
 function renderInbox(){
  const box=$("interactions");box.innerHTML="";
  inbox.slice(0,3).forEach(i=>{const e=i.effects||{};const got=[e.damage&&"HP −"+e.damage,e.gold&&"+"+e.gold+" uang",e.item&&"+"+e.item].filter(Boolean).join(" · ");
