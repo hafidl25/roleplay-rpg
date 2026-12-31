@@ -9,15 +9,33 @@ const EVENTS = {
   "Wabah penyakit": { Obat: 2 }, "Bencana alam": { Roti: 1.8 }, "Krisis ekonomi": { Roti: 1.3, Obat: 1.3, Senjata: 1.3, Armor: 1.3 },
   "Pemberontakan": { Senjata: 1.4 }, "Pergantian pemimpin": {}, "Invasi musuh": { Senjata: 1.5 }, "Organisasi baru muncul": {},
 };
+// Tampilan per tema: [3 musuh], [Roti, Obat, Senjata, Armor]. Kunci barang di database tetap sama.
+const SKINS = {
+  "Medieval fantasy": [["Bandit", "Prajurit bayaran", "Troll"], ["Roti", "Ramuan", "Pedang", "Baju zirah"]],
+  "Dark medieval fantasy": [["Perampok makam", "Ksatria terkutuk", "Iblis bayangan"], ["Roti keras", "Ramuan gelap", "Pedang berkarat", "Zirah hitam"]],
+  "Zombie apocalypse": [["Zombie", "Penjarah", "Zombie raksasa"], ["Makanan kaleng", "Kotak P3K", "Linggis", "Rompi pelindung"]],
+  "Modern survival": [["Preman", "Gerombolan bersenjata", "Binatang buas"], ["Ransum", "Kotak P3K", "Parang", "Rompi"]],
+  "Science fiction": [["Pemulung liar", "Droid tempur", "Makhluk asing"], ["Ransum", "Medkit", "Pistol plasma", "Pelindung energi"]],
+  "Mystery supernatural": [["Pengikut sekte", "Arwah penasaran", "Makhluk gaib"], ["Bekal", "Air suci", "Belati perak", "Jimat pelindung"]],
+};
+const skin = (u) => SKINS[u.theme] || SKINS["Medieval fantasy"];
+export const itemNames = (u) => Object.fromEntries(Object.keys(ITEMS).map((key, i) => [key, skin(u)[1][i]]));
 const mod = (n = 10) => Math.floor((n - 10) / 2);
 const key = (location) => location.trim().toLowerCase();
 export const activeEvent = (u) => (u.global_state?.world?.until > u.world_minutes ? u.global_state.world : null);
 export const price = (item, u) => Math.round(ITEMS[item] * (EVENTS[activeEvent(u)?.title]?.[item] || 1));
 const isOpen = (u) => { const h = Math.floor(u.world_minutes / 60) % 24; return h >= 6 && h < 22; };
 
+// Musuh yang dihadapi pemain ini (yang sudah lolos tidak dihitung).
+export const foeFor = (u, player) => {
+  const enemy = u.global_state?.fights?.[key(player.location)];
+  return enemy && !enemy.away?.includes(player.id) ? enemy : null;
+};
+
 export const gameView = (u, player) => ({
-  enemy: u.global_state?.fights?.[key(player.location)] || null,
+  enemy: foeFor(u, player),
   event: activeEvent(u)?.title || null,
+  names: itemNames(u),
   shop: isOpen(u) ? Object.fromEntries(Object.keys(ITEMS).map((i) => [i, price(i, u)])) : null,
 });
 
@@ -100,7 +118,9 @@ export function trade(c, u, location, move, item) {
 }
 
 export const newEnemy = (u) => {
-  const [name, hp, def, atk, dmg] = ENEMIES[randomInt(ENEMIES.length)];
+  const i = randomInt(ENEMIES.length);
+  const [, hp, def, atk, dmg] = ENEMIES[i];
+  const name = skin(u)[0][i];
   return { name, hp, max: hp, def, atk: atk + (activeEvent(u)?.title === "Invasi musuh" ? 2 : 0), dmg };
 };
 
