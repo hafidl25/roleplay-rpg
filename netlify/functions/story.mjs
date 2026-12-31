@@ -1,7 +1,8 @@
 // AI Story Generator (server-side).
 // Browser hanya mengirim {playerId, action} atau {playerId, start:true}.
 // State dibaca & disimpan oleh function ini; AI hanya menulis narasi.
-// Env: OPENAI_API_KEY (wajib), OPENAI_MODEL, SUPABASE_URL, SUPABASE_KEY (opsional).
+// Gratis: isi GEMINI_API_KEY (dipakai lebih dulu; GEMINI_MODEL opsional).
+// Env: OPENAI_API_KEY (jika tanpa Gemini), OPENAI_MODEL, SUPABASE_URL, SUPABASE_KEY (opsional).
 
 const DEFAULT_MODEL = "gpt-6-luna";
 // Nilai publik yang sama dengan app.js (publishable key, bukan secret).
@@ -38,9 +39,16 @@ class HttpError extends Error {
   constructor(status, message) { super(message); this.status = status; }
 }
 
+const ai = () => process.env.GEMINI_API_KEY
+  ? { provider: "Gemini", keyName: "GEMINI_API_KEY", apiKey: process.env.GEMINI_API_KEY,
+      model: process.env.GEMINI_MODEL || "gemini-3.5-flash-lite",
+      endpoint: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions" }
+  : { provider: "OpenAI", keyName: "OPENAI_API_KEY", apiKey: process.env.OPENAI_API_KEY,
+      model: process.env.OPENAI_MODEL || DEFAULT_MODEL,
+      endpoint: "https://api.openai.com/v1/chat/completions" };
+
 const config = () => ({
-  apiKey: process.env.OPENAI_API_KEY,
-  model: process.env.OPENAI_MODEL || DEFAULT_MODEL,
+  ...ai(),
   url: process.env.SUPABASE_URL || DEFAULT_SUPABASE_URL,
   key: process.env.SUPABASE_KEY || DEFAULT_SUPABASE_KEY,
 });
@@ -88,27 +96,30 @@ async function generate(cfg, prompt) {
     response_format: { type: "json_schema", json_schema: { name: "scene", strict: true, schema: SCHEMA } },
   };
   // Model reasoning menolak temperature kustom; effort rendah agar cepat dan hemat.
-  if (/^gpt-[56]/.test(cfg.model)) request.reasoning_effort = "low";
+  if (/^(gpt-[56]|gemini-)/.test(cfg.model)) request.reasoning_effort = "low";
 
   let res;
   try {
-    res = await fetch("https://api.openai.com/v1/chat/completions", {
+    res = await fetch(cfg.endpoint, {
       method: "POST",
       headers: { Authorization: `Bearer ${cfg.apiKey}`, "Content-Type": "application/json" },
       body: JSON.stringify(request),
       signal: AbortSignal.timeout(25000),
     });
   } catch (error) {
-    console.error("OpenAI fetch", error);
+    console.error("AI fetch", error);
     throw new HttpError(504, "AI terlalu lama merespons. Coba lagi.");
   }
   if (!res.ok) {
-    console.error("OpenAI", res.status, await res.text());
+    const detail = await res.text();
+    console.error(cfg.provider, res.status, detail);
     const reason = {
-      401: "OPENAI_API_KEY tidak valid.",
+      400: /api.?key/i.test(detail) ? `${cfg.keyName} tidak valid.` : undefined,
+      401: `${cfg.keyName} tidak valid.`,
+      403: `${cfg.keyName} ditolak.`,
       404: `Model "${cfg.model}" tidak tersedia untuk akun ini.`,
-      429: "Kuota atau batas permintaan OpenAI tercapai.",
-    }[res.status] || `OpenAI menolak permintaan (${res.status}). Cek log function.`;
+      429: `Kuota atau batas permintaan ${cfg.provider} tercapai.`,
+    }[res.status] || `${cfg.provider} menolak permintaan (${res.status}). Cek log function.`;
     throw new HttpError(502, reason);
   }
   let scene;
@@ -194,9 +205,9 @@ async function handleTurn(cfg, body) {
 
 export default async (req) => {
   const cfg = config();
-  if (req.method === "GET") return Response.json({ openaiKey: Boolean(cfg.apiKey), model: cfg.model });
+  if (req.method === "GET") return Response.json({ provider: cfg.provider, keyTerpasang: Boolean(cfg.apiKey), model: cfg.model });
   if (req.method !== "POST") return new Response("Method not allowed", { status: 405 });
-  if (!cfg.apiKey) return Response.json({ error: "OPENAI_API_KEY belum dipasang di Netlify." }, { status: 503 });
+  if (!cfg.apiKey) return Response.json({ error: "GEMINI_API_KEY atau OPENAI_API_KEY belum dipasang di Netlify." }, { status: 503 });
   try {
     const body = await req.json().catch(() => { throw new HttpError(400, "Body bukan JSON."); });
     return Response.json(await handleTurn(cfg, body));
