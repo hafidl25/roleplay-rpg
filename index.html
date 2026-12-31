@@ -33,6 +33,9 @@
             <option value="Mystery supernatural">Mystery supernatural</option>
           </select>
         </label>
+        <label>Kelas karakter
+          <select id="className"><option>Petualang</option><option>Petarung</option><option>Penyusup</option><option>Cendekia</option><option>Perawat</option><option>Negosiator</option></select>
+        </label>
         <div class="grid two">
           <button id="createBtn" class="primary">Buat universe baru</button>
           <div class="joinbox"><input id="roomCode" maxlength="8" placeholder="KODE ROOM"><button id="joinBtn">Gabung</button></div>
@@ -51,6 +54,7 @@
             <div class="storymeta"><span id="location">Lokasi belum diketahui</span><span id="chapter">Bab 1</span></div>
             <h2 id="sceneTitle">Memuat cerita...</h2>
             <p id="storyText" class="storytext">Cerita universe akan muncul di sini.</p>
+            <p id="rollResult" class="eventrow hidden"></p>
             <div id="choices" class="choices"></div>
             <div class="customchoice"><input id="customAction" maxlength="300" placeholder="Atau tulis tindakanmu sendiri..."><button id="customBtn">Kirim</button></div>
             <p id="turnStatus" class="hint"></p>
@@ -62,11 +66,17 @@
               <div class="stat"><span>❤️ Kesehatan</span><b id="hp">100</b></div>
               <div class="stat"><span>💰 Uang</span><b id="gold">10</b></div>
               <div class="stat"><span>📍 Lokasi</span><b id="myLocation">—</b></div>
+              <div id="sheet"></div>
+              <div id="classPick" class="hidden"><select id="classLate"><option>Petualang</option><option>Petarung</option><option>Penyusup</option><option>Cendekia</option><option>Perawat</option><option>Negosiator</option></select><button id="classBtn">Pilih kelas (sekali saja)</button></div>
               <p class="hint">Cerita pribadi hanya maju saat kamu mengambil tindakan.</p>
             </section>
             <section class="panel">
               <h3>Pemain di universe</h3>
               <div id="players" class="players"></div>
+            </section>
+            <section class="panel">
+              <h3>Aksi di sekitarmu</h3>
+              <div id="turnLog" class="events"></div>
             </section>
             <section class="panel">
               <h3>Peristiwa dunia</h3>
