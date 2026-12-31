@@ -2,7 +2,7 @@
 const SUPABASE_URL = "https://yduitockhjrvuyjwwvtu.supabase.co";
 const SUPABASE_ANON_KEY = "sb_publishable_mHqN9WriefiebPaoSLtsMQ_8UzTFIBe";
 const sbReady = SUPABASE_URL.includes("supabase.co") && !SUPABASE_URL.includes("YOUR-") && !SUPABASE_ANON_KEY.includes("YOUR_");
-let db=null, channel=null, universe=null, player=null, playerId=null, secret=null, players=[], journal=[], turns={status:{}}, log=[], failure="", seq=0, busy=false;
+let db=null, channel=null, universe=null, player=null, playerId=null, secret=null, players=[], journal=[], turns={status:{}}, log=[], inbox=[], failure="", seq=0, busy=false;
 const SESSION_KEY="chronicles.session";
 const $=id=>document.getElementById(id);
 const setText=(id,v)=>$(id).textContent=v??"";
@@ -16,8 +16,8 @@ async function api(body){
  return data;
 }
 function apply(data){
- player=data.player;universe=data.universe;players=data.players;journal=data.journal;turns=data.turns;log=data.log;
- renderPlayer();renderClock();renderPlayers();renderJournal();renderLog();renderPresence();
+ player=data.player;universe=data.universe;players=data.players;journal=data.journal;turns=data.turns;log=data.log;inbox=data.interactions||[];
+ renderPlayer();renderClock();renderPlayers();renderJournal();renderLog();renderInbox();renderPresence();
 }
 async function init(){
  if(!sbReady){$("connection").textContent="Belum dikonfigurasi";return}
@@ -109,7 +109,12 @@ function stamp(mins){const h=Math.floor(mins/60)%24,m=mins%60;return {day:Math.f
 function renderClock(){const t=stamp(universe?.world_minutes??480);setText("worldClock",t.time);document.querySelector(".worldclock small").textContent="HARI "+t.day}
 function row(box,cls,title,sub){const el=document.createElement("div");el.className=cls;el.innerHTML="<b></b><small></small>";el.querySelector("b").textContent=title;el.querySelector("small").textContent=sub;box.appendChild(el)}
 function renderPlayers(){const box=$("players");box.innerHTML="";players.forEach(p=>row(box,"playerrow",p.name+(p.id===playerId?" (kamu)":""),p.location+" · "+({selesai:"✅ Selesai",menunggu:"⏳ Menunggu Giliran",tidak_aktif:"💤 Tidak aktif"}[turns.status[p.id]]||"⚫ Offline")))}
-function renderLog(){const box=$("turnLog");box.innerHTML="";log.forEach(l=>{const r=l.roll,dice=r&&r.d20?" · 🎲 "+r.total+" vs DC "+r.dc:"";row(box,"eventrow",l.player_name+": "+l.action,"Ronde "+l.round+" · "+l.location+dice+(r?" · "+r.outcome.replace("_"," "):"")+" — "+l.title)});if(!log.length)box.innerHTML='<p class="hint">Belum ada aksi.</p>'}
+function renderInbox(){
+ const box=$("interactions");box.innerHTML="";
+ inbox.slice(0,3).forEach(i=>{const e=i.effects||{};const got=[e.damage&&"HP −"+e.damage,e.gold&&"+"+e.gold+" uang",e.item&&"+"+e.item].filter(Boolean).join(" · ");
+  row(box,"eventrow","👁 "+i.title+" (ronde "+i.round+" · "+i.location+")",i.body+(got?" ["+got+"]":""))});
+}
+function renderLog(){const box=$("turnLog");box.innerHTML="";log.forEach(l=>{const r=l.roll,dice=r&&r.d20?" · 🎲 "+r.total+" vs DC "+r.dc:"";row(box,"eventrow",l.player_name+": "+l.action,"Ronde "+l.round+" · "+l.location+dice+(r?" · "+r.outcome.replace("_"," "):"")+(l.title?" — "+l.title:""))});if(!log.length)box.innerHTML='<p class="hint">Belum ada aksi.</p>'}
 function renderJournal(){
  const box=$("worldEvents");box.innerHTML="";
  const label={kamu:"Perbuatanmu",saksi:"Kamu saksikan",rumor:"Rumor (belum tentu benar)"};
