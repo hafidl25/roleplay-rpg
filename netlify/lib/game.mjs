@@ -44,7 +44,9 @@ export function fight(enemy, c, move, d20 = randomInt(1, 21), foe = randomInt(1,
   const inv = c.inventory || [];
   const e = { ...enemy };
   const r = { c: { ...c, stamina: c.stamina ?? 10 }, e, loot: 0, lose: 0 };
-  let text;
+  let text, roll = null;
+  const rolled = (ability, bonus, dc, ok) => ({ ability, d20, modifier: bonus, total: d20 + bonus, dc,
+    outcome: ability === "str" && d20 === 20 ? "kritis" : ability === "str" && d20 === 1 ? "gagal_kritis" : ok ? "berhasil" : "gagal" });
   if (move === "serang" || move === "kuat") {
     if (move === "kuat") {
       if (r.c.stamina < 3) throw new Error("Stamina kurang.");
@@ -54,6 +56,7 @@ export function fight(enemy, c, move, d20 = randomInt(1, 21), foe = randomInt(1,
     const hit = d20 === 20 || (d20 !== 1 && total >= e.def);
     const damage = hit ? (6 + (inv.includes("Senjata") ? 3 : 0)) * (move === "kuat" ? 2 : 1) * (d20 === 20 ? 2 : 1) : 0;
     e.hp -= damage;
+    roll = rolled("str", total - d20, e.def, hit);
     text = `🎲 ${total} vs ${e.def}: ${hit ? `kena ${damage}` : "meleset"}.`;
   } else if (move === "tahan") {
     r.c.stamina = Math.min(10, r.c.stamina + 3);
@@ -62,10 +65,12 @@ export function fight(enemy, c, move, d20 = randomInt(1, 21), foe = randomInt(1,
     const total = d20 + mod(c.attrs?.[move === "kabur" ? "dex" : "cha"]);
     const ok = total >= (move === "kabur" ? 12 : 15);
     text = `🎲 ${total}: ${move === "kabur" ? "kabur" : "negosiasi"} ${ok ? "berhasil" : "gagal"}.`;
-    if (ok) return { ...r, e: move === "nego" ? null : e, escaped: true, text };
+    roll = rolled(move === "kabur" ? "dex" : "cha", total - d20, move === "kabur" ? 12 : 15, ok);
+    if (ok) return { roll, ...r, e: move === "nego" ? null : e, escaped: true, text };
   } else if (move === "menyerah") {
     return { ...r, escaped: true, lose: Math.ceil((c.gold || 0) / 2), text: "Kamu menyerah dan kehilangan separuh uang." };
   } else throw new Error("Aksi tempur tidak dikenal.");
+  r.roll = roll;
   if (e.hp <= 0) return { ...r, e: null, loot: Math.ceil(e.max / 2), text: `${text} ${e.name} kalah!` };
   if (d20 === 20) return { ...r, text: `${text} Musuh goyah dan tidak membalas.` };
   if (foe + e.atk >= 10 + mod(c.attrs?.dex) + (inv.includes("Armor") ? 3 : 0)) {
