@@ -1,7 +1,7 @@
 // Server game Chronicles. Browser TIDAK mengakses tabel; semua baca/tulis lewat sini.
 // Env: SUPABASE_SERVICE_ROLE_KEY atau SUPABASE_SECRET_KEY (wajib, rahasia),
 //      GEMINI_API_KEY (atau OPENAI_API_KEY), GEMINI_MODEL/OPENAI_MODEL/SUPABASE_URL (opsional).
-import { activeEvent, fight, foeFor, gameView, itemNames, newEnemy, tickWorld, trade } from "../lib/game.mjs";
+import { activeEvent, choose, craft, deathSave, fight, foeFor, hindered, rest as restUp, reward, weather, gameView, itemNames, newEnemy, tickWorld, trade } from "../lib/game.mjs";
 import { createHash, randomBytes, randomInt, randomUUID } from "node:crypto";
 
 const DEFAULT_MODEL = "gpt-6-luna";
@@ -30,7 +30,8 @@ const HUMAN = { Manusia: { cha: 1, wis: 1 } };
 export const races = (theme) => /fantasy/i.test(theme) ? FANTASY
   : theme === "Science fiction" ? { ...HUMAN, Android: { int: 2 }, Alien: { wis: 2 } }
   : theme === "Mystery supernatural" ? { ...HUMAN, "Peka Gaib": { wis: 2 } } : HUMAN;
-export const skillsOf = (c) => [...new Set([...(CLASS_SKILLS[c.class] || []), ...(BACKGROUNDS[c.background] ? [BACKGROUNDS[c.background]] : [])])];
+const SUBCLASS = { Pengintai: "stealth", Cendekiawan: "arcana", Diplomat: "persuasion" };
+export const skillsOf = (c) => [...new Set([...(CLASS_SKILLS[c.class] || []), ...(CLASS_SKILLS[c.class2] || []), ...(SUBCLASS[c.subclass] ? [SUBCLASS[c.subclass]] : []), ...(BACKGROUNDS[c.background] ? [BACKGROUNDS[c.background]] : [])])];
 // Advantage/disadvantage: dua dadu; keduanya sekaligus saling meniadakan.
 export function pickDie(edge, a, b) {
   return edge === "advantage" ? { d20: Math.max(a, b), dice: [a, b] }
@@ -622,6 +623,7 @@ async function playTurn(cfg, body, player, universe) {
 
   const journal = knowledge(await loadEvents(cfg, universe.id), player.id, universe.world_minutes);
   let character = sheet(player.character);
+  if (!start && player.character?.dying) throw new HttpError(409, "Kamu sekarat. Lakukan death save dulu.");
   let roll = null;
   let moving = false;
   const others = (await rest(cfg, `players?universe_id=eq.${universe.id}&select=id,name,location,character`))
@@ -630,6 +632,8 @@ async function playTurn(cfg, body, player, universe) {
   let target = null, fact = null, observable = "", hidden = false;
   const shared = {
     event_dunia: activeEvent(universe)?.title || null,
+    cuaca: weather(universe),
+    quest: player.character?.quest ? "kalahkan musuh" : null,
     nama_barang: itemNames(universe),
     jam: Math.floor(universe.world_minutes / 60) % 24,
     npc_dikenal: npcView(universe, player.id).filter((n) => norm(n.lokasi) === norm(player.location)).slice(0, 6),
@@ -647,7 +651,7 @@ async function playTurn(cfg, body, player, universe) {
     target = prepared.target;
     // Bertindak sambil diincar musuh = disadvantage.
     let edge = verdict.edge || "normal";
-    if (foeFor(universe, player)) edge = edge === "advantage" ? "normal" : "disadvantage";
+    if (foeFor(universe, player) || hindered(character)) edge = edge === "advantage" ? "normal" : "disadvantage";
     const die = pickDie(edge, randomInt(1, 21), randomInt(1, 21));
     ({ character, roll } = resolve(character, verdict, die.d20));
     if (roll?.d20) Object.assign(roll, { edge, dice: die.dice });
@@ -758,10 +762,17 @@ const rule = (fn) => { try { return fn(); } catch (e) { throw e instanceof HttpE
 
 async function playGame(cfg, body, player, universe) {
   const { move, item } = body;
+  if (player.character?.dying && move !== "selamat") throw new HttpError(409, "Kamu sekarat. Lakukan death save dulu.");
   const place = player.location.trim().toLowerCase();
   if (["beli", "jual", "pakai", "properti", "tagih"].includes(move)) {
     if (foeFor(universe, player) && move !== "pakai") throw new HttpError(409, "Ada musuh di sini!");
     const updated = await saveCharacter(cfg, player.id, (c) => rule(() => trade(c, universe, player.location, move, item)));
+    return view(cfg, updated, universe);
+  }
+  if (["racik", "quest", "pilih"].includes(move)) {
+    const [field, value] = String(item || "").split(":");
+    const updated = await saveCharacter(cfg, player.id, (c) => rule(() => move === "racik" ? craft(c)
+      : move === "pilih" ? choose(c, field, value) : { ...c, quest: c.quest || { done: 0, need: 3 } }));
     return view(cfg, updated, universe);
   }
   const claim = await rpc(cfg, "claim_turn", { p_player: player.id });
@@ -770,7 +781,13 @@ async function playGame(cfg, body, player, universe) {
     const [p] = await rest(cfg, `players?id=eq.${player.id}&select=*`);
     const base = sheet(p.character);
     let character = base, text, roll = null, loot = 0, lose = 0, world = universe;
-    if (move === "cari" || move === "kerja") {
+    if (move === "istirahat" || move === "selamat") {
+      if (move === "istirahat") {
+        if (foeFor(universe, player)) throw new HttpError(409, "Ada musuh di sini!");
+        character = restUp(base);
+        text = "Kamu beristirahat: HP, stamina, dan slot pulih.";
+      } else ({ c: character, roll, text, lose = 0 } = rule(() => deathSave(base)));
+    } else if (move === "cari" || move === "kerja") {
       if (foeFor(universe, player)) throw new HttpError(409, "Ada musuh di sini!");
       if (move === "cari") {
         world = await updateState(cfg, universe.id, (s) => ({ ...s, fights: { ...s.fights, [place]: s.fights?.[place]
@@ -780,7 +797,9 @@ async function playGame(cfg, body, player, universe) {
       } else {
         if (universe.world_minutes - (base.workedAt ?? -999) < 60) throw new HttpError(429, "Tunggu 1 jam dunia sebelum bekerja lagi.");
         loot = randomInt(3, 9);
-        character = { ...base, workedAt: universe.world_minutes };
+        const fatigue = (base.fatigue || 0) + 1;
+        character = { ...base, workedAt: universe.world_minutes, fatigue,
+          conditions: fatigue >= 3 ? [...new Set([...(base.conditions || []), "lelah"])] : base.conditions };
         text = `Kamu bekerja dan mendapat ${loot} uang.`;
       }
     } else {
@@ -788,13 +807,24 @@ async function playGame(cfg, body, player, universe) {
       world = await updateState(cfg, universe.id, (s) => {
         const enemy = s.fights?.[place];
         if (!enemy) throw new HttpError(409, "Tidak ada musuh di sini.");
-        result = rule(() => fight(enemy, { ...base, skillList: skillsOf(base) }, move));
+        const bad = weather(universe) === "Badai" ? ["badai"] : [];
+        result = rule(() => fight(enemy, { ...base, theme: universe.theme, skillList: skillsOf(base), conditions: [...(base.conditions || []), ...bad] }, move, undefined, undefined, item));
         const fights = { ...s.fights };
         if (result.e) fights[place] = result.escaped ? { ...result.e, away: [...(result.e.away || []), p.id] } : result.e; else delete fights[place];
         return { ...s, fights };
       });
       ({ c: character, text, loot, lose, roll = null } = result);
       delete character.skillList;
+      delete character.theme;
+      character.conditions = (character.conditions || []).filter((x) => x !== "badai" && (x !== "jatuh" || base.conditions?.includes("jatuh") !== true));
+      if (!result.e && !result.escaped) {
+        const won = reward(character, world.global_state?.fights?.[place] || { max: loot * 2 });
+        character = won.c; loot += won.loot; text += won.note;
+        while (character.xp >= 50 * (character.level + 1) * character.level) {
+          character.level++; character.maxHp += 8; character.hp = character.maxHp;
+          text += ` Naik ke level ${character.level}!`;
+        }
+      }
     }
     const story = p.story || {};
     const turn = story.turn;
@@ -804,7 +834,10 @@ async function playGame(cfg, body, player, universe) {
       p_public: `${p.name}: ${text}`, p_hidden_from: null, p_interaction: null,
     });
     if (!saved) throw new HttpError(409, "Cerita sudah berubah, coba lagi.");
-    if (loot || lose) await saveCharacter(cfg, p.id, (c) => ({ ...c, gold: Math.max(0, (c.gold || 0) + loot - lose) }));
+    // finish_turn memakai tas dari database, jadi loot ditambahkan setelahnya.
+    const bag = [...(base.inventory || [])];
+    const drops = (character.inventory || []).filter((i) => { const k = bag.indexOf(i); if (k < 0) return true; bag.splice(k, 1); return false; });
+    if (loot || lose || drops.length) await saveCharacter(cfg, p.id, (c) => ({ ...c, gold: Math.max(0, (c.gold || 0) + loot - lose), inventory: [...(c.inventory || []), ...drops] }));
     const minutes = await advanceClock(cfg, world);
     await worldTick(cfg, universe.id, minutes).catch((e) => console.error("event", e));
     const [updated] = await rest(cfg, `players?id=eq.${p.id}&select=*`);
